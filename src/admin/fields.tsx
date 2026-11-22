@@ -19,6 +19,7 @@ import {
   MinusIcon,
   QuotesIcon,
   TextTIcon,
+  XIcon,
 } from "@phosphor-icons/react";
 import { api } from "./api";
 import { LinkPicker } from "./links";
@@ -314,6 +315,133 @@ export function StringList({
   );
 }
 
+// ---- Rich text helpers ------------------------------------------------------
+
+/** Web addresses typed or pasted as plain text: http(s)://… or www.… */
+const URL_IN_TEXT = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
+const URL_AT_END = /(?:^|[\s(])((?:https?:\/\/|www\.)[^\s<>"]+)$/i;
+
+/** Drops trailing punctuation that belongs to the sentence, not the address. */
+function trimUrl(raw: string) {
+  let url = raw.replace(/[.,;:!?'"’”]+$/, "");
+  // Keep a closing bracket only when the address opened one, e.g. wiki links.
+  while (
+    url.endsWith(")") &&
+    (url.match(/\(/g)?.length || 0) < (url.match(/\)/g)?.length || 0)
+  )
+    url = url.slice(0, -1).replace(/[.,;:!?'"’”]+$/, "");
+  return url;
+}
+const hrefFor = (url: string) => (/^www\./i.test(url) ? `https://${url}` : url);
+
+function makeLink(doc: Document, url: string) {
+  const a = doc.createElement("a");
+  a.href = hrefFor(url);
+  a.textContent = url;
+  return a;
+}
+
+/** Turns plain-text web addresses inside `root` into links (skips existing links). */
+export function linkifyElement(root: HTMLElement) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) =>
+      n.parentElement?.closest("a, pre, code")
+        ? NodeFilter.FILTER_REJECT
+        : NodeFilter.FILTER_ACCEPT,
+  });
+  const nodes: Text[] = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode())
+    nodes.push(n as Text);
+  let changed = false;
+  for (const node of nodes) {
+    const text = node.data;
+    URL_IN_TEXT.lastIndex = 0;
+    if (!URL_IN_TEXT.test(text)) continue;
+    URL_IN_TEXT.lastIndex = 0;
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    for (const m of text.matchAll(URL_IN_TEXT)) {
+      const url = trimUrl(m[0]);
+      if (!/\.[a-z0-9-]{2,}/i.test(url)) continue; // needs a real domain
+      frag.append(text.slice(last, m.index), makeLink(document, url));
+      last = m.index! + url.length;
+    }
+    if (!last) continue;
+    frag.append(text.slice(last));
+    node.replaceWith(frag);
+    changed = true;
+  }
+  return changed;
+}
+
+/** Escapes plain text and links any web addresses in it (for pasting). */
+function plainTextToHtml(text: string) {
+  const esc = (s: string) =>
+    s
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  const linked = (line: string) => {
+    let out = "";
+    let last = 0;
+    for (const m of line.matchAll(URL_IN_TEXT)) {
+      const url = trimUrl(m[0]);
+      out +=
+        esc(line.slice(last, m.index)) +
+        `<a href="${esc(hrefFor(url))}">${esc(url)}</a>`;
+      last = m.index! + url.length;
+    }
+    return out + esc(line.slice(last));
+  };
+  const paragraphs = text.replace(/\r\n?/g, "\n").split(/\n{2,}/);
+  return paragraphs.length > 1
+    ? paragraphs
+        .map((p) => `<p>${p.split("\n").map(linked).join("<br>")}</p>`)
+        .join("")
+    : paragraphs[0].split("\n").map(linked).join("<br>");
+}
+
+const UPLOAD_LIMIT = 8 * 1024 * 1024;
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+
+/** Shrinks images over the upload limit (very large screenshots) to WebP. */
+async function prepareImage(file: File): Promise<Blob> {
+  if (file.size <= UPLOAD_LIMIT) return file;
+  const bitmap = await createImageBitmap(file);
+  let scale = 1;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas
+      .getContext("2d")!
+      .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((ok) =>
+      canvas.toBlob(ok, "image/webp", 0.9),
+    );
+    if (blob && blob.size <= UPLOAD_LIMIT) return blob;
+    scale *= 0.8;
+  }
+  throw new Error(
+    `“${file.name}” is too large to upload, even after shrinking it.`,
+  );
+}
+
+/** "incindra-inbox_view.png" -> "incindra inbox view" (a starting description). */
+function altFromName(name: string) {
+  const base = name
+    .replace(/\.[a-z0-9]+$/i, "")
+    .replace(/[-_]+/g, " ")
+    .trim();
+  return /^(image|img|screenshot|screen shot|capture)?[\s\d.:]*$/i.test(base)
+    ? ""
+    : base.slice(0, 200);
+}
+
+const escAttr = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
 /** Small word-processor style editor: bold, italic, links and lists. */
 export function RichText({
   label,
@@ -330,24 +458,38 @@ export function RichText({
   const ref = useRef<HTMLDivElement>(null);
   const saved = useRef<Range | null>(null);
   const [linking, setLinking] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [uploading, setUploading] = useState("");
+  const [uploadError, setUploadError] = useState("");
+  const [library, setLibrary] = useState<string[] | null>(null);
+  const [picked, setPicked] = useState<HTMLImageElement | null>(null);
+  const [, refresh] = useState(0);
   useEffect(() => {
     const el = ref.current!;
-    if (document.activeElement !== el && el.innerHTML !== value)
+    if (document.activeElement !== el && el.innerHTML !== value) {
       el.innerHTML = value;
+      setPicked(null);
+    }
   }, [value]);
+  const emit = () => onChange(ref.current!.innerHTML);
   const restore = () => {
     ref.current?.focus();
     const sel = window.getSelection();
     if (saved.current && sel) {
       sel.removeAllRanges();
       sel.addRange(saved.current);
+    } else if (sel && ref.current) {
+      // Nothing selected yet: add at the end.
+      const range = document.createRange();
+      range.selectNodeContents(ref.current);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
     }
   };
   const exec = (command: string, arg?: string) => {
     ref.current?.focus();
     document.execCommand(command, false, arg);
-    onChange(ref.current!.innerHTML);
+    emit();
   };
   const remember = () => {
     const sel = window.getSelection();
@@ -356,6 +498,118 @@ export function RichText({
         ? sel.getRangeAt(0).cloneRange()
         : null;
   };
+
+  /** Links a web address typed just before the cursor (on space or Enter). */
+  const linkTypedUrl = () => {
+    const sel = window.getSelection();
+    if (!sel || !sel.isCollapsed || !sel.rangeCount) return false;
+    const node = sel.anchorNode;
+    if (
+      !node ||
+      node.nodeType !== Node.TEXT_NODE ||
+      node.parentElement?.closest("a, pre, code")
+    )
+      return false;
+    const text = (node as Text).data.slice(0, sel.anchorOffset);
+    const m = text.match(URL_AT_END);
+    if (!m) return false;
+    const url = trimUrl(m[1]);
+    if (!/\.[a-z0-9-]{2,}/i.test(url)) return false;
+    const start = text.length - m[1].length;
+    const range = document.createRange();
+    range.setStart(node, start);
+    range.setEnd(node, start + url.length);
+    range.deleteContents();
+    const a = makeLink(document, url);
+    range.insertNode(a);
+    // Put the cursor after the link so further typing isn't part of it.
+    const after = document.createRange();
+    after.setStartAfter(a);
+    after.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(after);
+    return true;
+  };
+
+  const insertImages = async (files: File[]) => {
+    const images = files.filter((f) => IMAGE_TYPES.includes(f.type));
+    if (!images.length) {
+      if (files.length) setUploadError("Add PNG, JPEG, WebP or GIF images.");
+      return;
+    }
+    setUploadError("");
+    const html: string[] = [];
+    try {
+      for (const [i, file] of images.entries()) {
+        setUploading(
+          images.length > 1
+            ? `Uploading ${i + 1} of ${images.length}…`
+            : "Uploading…",
+        );
+        const { url } = await api.upload(await prepareImage(file));
+        html.push(
+          `<p><img src="${escAttr(url)}" alt="${escAttr(altFromName(file.name))}"></p>`,
+        );
+      }
+    } catch (err) {
+      setUploadError((err as Error).message);
+    } finally {
+      setUploading("");
+      if (html.length) {
+        restore();
+        document.execCommand("insertHTML", false, html.join(""));
+        remember();
+        emit();
+      }
+    }
+  };
+  const insertExisting = (url: string) => {
+    restore();
+    document.execCommand(
+      "insertHTML",
+      false,
+      `<p><img src="${escAttr(url)}" alt=""></p>`,
+    );
+    remember();
+    emit();
+    setLibrary(null);
+  };
+
+  // Selected image: description, caption and remove.
+  const figureOf = (img: HTMLImageElement) => {
+    const fig = img.closest("figure");
+    return fig && ref.current?.contains(fig) ? fig : null;
+  };
+  const setCaption = (img: HTMLImageElement, caption: string) => {
+    let fig = figureOf(img);
+    if (caption) {
+      if (!fig) {
+        fig = document.createElement("figure");
+        const holder = img.parentElement;
+        // An image alone in its paragraph: the figure replaces the paragraph.
+        if (
+          holder &&
+          holder !== ref.current &&
+          holder.tagName === "P" &&
+          holder.textContent?.trim() === "" &&
+          holder.querySelectorAll("img").length === 1
+        )
+          holder.replaceWith(fig);
+        else img.replaceWith(fig);
+        fig.append(img);
+      }
+      let cap = fig.querySelector("figcaption");
+      if (!cap) fig.append((cap = document.createElement("figcaption")));
+      cap.textContent = caption;
+    } else if (fig) {
+      const p = document.createElement("p");
+      p.append(img);
+      fig.replaceWith(p);
+    }
+    emit();
+    refresh((n) => n + 1);
+  };
+
   const tools: [string, ReactNode, () => void][] = [
     ...(full
       ? ([
@@ -418,6 +672,7 @@ export function RichText({
       : []),
     ["Clear formatting", <EraserIcon key="c" />, () => exec("removeFormat")],
   ];
+  const pickedAlive = picked && ref.current?.contains(picked) ? picked : null;
   return (
     <div className="field">
       <span className="field-label">{label}</span>
@@ -440,36 +695,69 @@ export function RichText({
             </button>
           ))}
           {full && (
-            <label
-              className="rich-upload"
-              title="Insert image"
-              onMouseDown={remember}
-            >
-              {uploading ? <span className="tool-text">…</span> : <ImageIcon />}
-              <span className="sr-only">Insert image</span>
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif"
-                hidden
-                onChange={async (e) => {
-                  const file = e.target.files?.[0];
-                  e.target.value = "";
-                  if (!file) return;
-                  setUploading(true);
-                  try {
-                    const { url } = await api.upload(file);
-                    restore();
-                    exec("insertImage", url);
-                  } catch (err) {
-                    alert((err as Error).message);
-                  } finally {
-                    setUploading(false);
-                  }
+            <>
+              <label
+                className="rich-upload rich-labelled"
+                title="Add images (you can choose several)"
+                onMouseDown={remember}
+              >
+                <ImageIcon />
+                <span>{uploading || "Add images"}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  multiple
+                  hidden
+                  disabled={!!uploading}
+                  onChange={(e) => {
+                    const files = [...(e.target.files || [])];
+                    e.target.value = "";
+                    void insertImages(files);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="rich-labelled"
+                title="Insert an image you've already uploaded"
+                aria-expanded={!!library}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  remember();
                 }}
-              />
-            </label>
+                onClick={async () => {
+                  if (library) return setLibrary(null);
+                  const { files } = await api
+                    .uploads()
+                    .catch(() => ({ files: [] as { url: string }[] }));
+                  setLibrary(files.map((f) => f.url));
+                }}
+              >
+                <ImagesIcon />
+                <span>Image library</span>
+              </button>
+            </>
           )}
         </div>
+        {library && (
+          <div className="library rich-library">
+            {library.length === 0 && (
+              <p className="field-hint">
+                No uploaded images yet. Use Add images.
+              </p>
+            )}
+            {library.map((url) => (
+              <button
+                key={url}
+                type="button"
+                title="Insert this image"
+                onClick={() => insertExisting(url)}
+              >
+                <img src={url} alt="" loading="lazy" />
+              </button>
+            ))}
+          </div>
+        )}
         <div
           ref={ref}
           className={`rich-body ${full ? "rich-full" : ""}`}
@@ -477,15 +765,154 @@ export function RichText({
           role="textbox"
           aria-multiline="true"
           aria-label={label}
-          onInput={(e) => onChange(e.currentTarget.innerHTML)}
-          onBlur={(e) => onChange(e.currentTarget.innerHTML)}
+          onInput={emit}
+          onBlur={() => {
+            linkifyElement(ref.current!);
+            emit();
+          }}
           onKeyUp={remember}
           onMouseUp={remember}
+          onKeyDown={(e) => {
+            if (e.key === " " && !e.ctrlKey && !e.metaKey && linkTypedUrl()) {
+              e.preventDefault();
+              document.execCommand("insertText", false, " ");
+              emit();
+            } else if (e.key === "Enter" && linkTypedUrl()) emit();
+          }}
+          onClick={(e) => {
+            const t = e.target as HTMLElement;
+            setPicked(
+              full && t.tagName === "IMG" ? (t as HTMLImageElement) : null,
+            );
+          }}
+          onPaste={(e) => {
+            const files = [...e.clipboardData.files];
+            if (full && files.some((f) => IMAGE_TYPES.includes(f.type))) {
+              // A pasted screenshot: upload it and put it here.
+              e.preventDefault();
+              remember();
+              void insertImages(files);
+              return;
+            }
+            const html = e.clipboardData.getData("text/html");
+            const text = e.clipboardData.getData("text/plain");
+            if (!html && text) {
+              e.preventDefault();
+              document.execCommand("insertHTML", false, plainTextToHtml(text));
+              emit();
+            }
+          }}
+          onDragOver={(e) => {
+            if (
+              full &&
+              [...e.dataTransfer.items].some((i) => i.kind === "file")
+            )
+              e.preventDefault();
+          }}
+          onDrop={(e) => {
+            const files = [...e.dataTransfer.files];
+            if (!full || !files.length) return;
+            e.preventDefault();
+            // Drop where the pointer is.
+            const doc = document as Document & {
+              caretRangeFromPoint?: (x: number, y: number) => Range | null;
+              caretPositionFromPoint?: (
+                x: number,
+                y: number,
+              ) => { offsetNode: Node; offset: number } | null;
+            };
+            let range: Range | null =
+              doc.caretRangeFromPoint?.(e.clientX, e.clientY) ?? null;
+            if (!range && doc.caretPositionFromPoint) {
+              const pos = doc.caretPositionFromPoint(e.clientX, e.clientY);
+              if (pos) {
+                range = document.createRange();
+                range.setStart(pos.offsetNode, pos.offset);
+              }
+            }
+            saved.current =
+              range && ref.current?.contains(range.startContainer)
+                ? range
+                : null;
+            void insertImages(files);
+          }}
         />
+        {pickedAlive && (
+          <div
+            className="rich-image-bar"
+            role="group"
+            aria-label="Selected image"
+          >
+            <img src={pickedAlive.getAttribute("src") || ""} alt="" />
+            <label>
+              <span>Description</span>
+              <input
+                value={pickedAlive.alt}
+                maxLength={200}
+                placeholder="What the image shows, for screen readers and Google"
+                onChange={(e) => {
+                  pickedAlive.alt = e.target.value;
+                  emit();
+                  refresh((n) => n + 1);
+                }}
+              />
+            </label>
+            <label>
+              <span>Caption</span>
+              <input
+                value={
+                  figureOf(pickedAlive)?.querySelector("figcaption")
+                    ?.textContent || ""
+                }
+                maxLength={200}
+                placeholder="Optional, shown under the image"
+                onChange={(e) => setCaption(pickedAlive, e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => {
+                const fig = figureOf(pickedAlive);
+                const holder = pickedAlive.parentElement;
+                if (fig) fig.remove();
+                else if (
+                  holder &&
+                  holder !== ref.current &&
+                  holder.tagName === "P" &&
+                  !holder.textContent?.trim() &&
+                  holder.querySelectorAll("img").length === 1
+                )
+                  holder.remove();
+                else pickedAlive.remove();
+                setPicked(null);
+                emit();
+              }}
+            >
+              <TrashIcon /> Remove image
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Done with this image"
+              onClick={() => setPicked(null)}
+            >
+              <XIcon />
+            </button>
+          </div>
+        )}
       </div>
+      {uploadError && (
+        <p className="error" role="alert">
+          {uploadError}
+        </p>
+      )}
       <span className="field-hint">
         Select text, then press the link button to link it to any page, section,
-        package, question or post.
+        package, question or post. Web addresses you type or paste (like
+        https://www.example.com or www.example.com) become links automatically.
+        {full &&
+          " Add images with the toolbar, by pasting a screenshot, or by dragging image files in. Click an image to describe it, caption it or remove it."}
       </span>
       {linking && (
         <LinkPicker
@@ -503,7 +930,7 @@ export function RichText({
                 false,
                 `<a href="${href.replace(/"/g, "&quot;")}">${href.replace(/</g, "&lt;")}</a>`,
               );
-              onChange(ref.current!.innerHTML);
+              emit();
             } else exec("createLink", href);
           }}
         />

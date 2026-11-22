@@ -352,7 +352,9 @@ function post(p, i, slugs) {
       .filter(Boolean),
     cover: safeUrl(p.cover),
     coverAlt: str(p.coverAlt, 200),
-    body: sanitizeRichText(p.body, 60000, true),
+    // No length limit on the post itself (the whole site is capped by the
+    // request size the content server accepts).
+    body: sanitizeRichText(p.body, Infinity, true),
     visible: bool(p.visible, true),
     featured: bool(p.featured),
   };

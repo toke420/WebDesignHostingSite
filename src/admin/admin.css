@@ -368,7 +368,9 @@ details.card:not([open]) {
 }
 .field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  min-width: 0;
 }
 .field-label {
   font-size: 13px;
@@ -629,7 +631,8 @@ details.card:not([open]) {
   border: 1px solid #d3d3cc;
   border-radius: 8px;
   background: #fff;
-  overflow: hidden;
+  /* clip (not hidden) so the toolbar can stay in view in long posts */
+  overflow: clip;
 }
 .rich:focus-within {
   border-color: var(--accent);
@@ -642,6 +645,9 @@ details.card:not([open]) {
   padding: 4px;
   border-bottom: 1px solid var(--rule);
   background: #fafaf8;
+  position: sticky;
+  top: 0;
+  z-index: 2;
 }
 .rich-toolbar button {
   width: 32px;
@@ -1237,6 +1243,8 @@ button.page-row:hover,
   padding: 12px;
   margin: 0;
   display: grid;
+  /* one column that can shrink, so long link text is cut off, not overflowing */
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
 }
@@ -1455,4 +1463,105 @@ button.page-row:hover,
   .two-col {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---------- Blog images, menus and new pages ---------- */
+.rich-toolbar .rich-labelled {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  height: 32px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+}
+.rich-toolbar .rich-labelled:hover {
+  background: #ecece7;
+}
+.rich-library {
+  border-bottom: 1px solid var(--rule);
+  background: #fafaf8;
+}
+.rich-body figure {
+  margin: 12px 0;
+}
+.rich-body figcaption {
+  font-size: 13px;
+  color: var(--ink-3);
+  margin-top: 4px;
+}
+.rich-body img {
+  cursor: pointer;
+}
+.rich-body img:hover {
+  outline: 2px solid #2557d655;
+}
+.rich-image-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 10px;
+  border-top: 1px solid var(--rule);
+  background: #f3f6ff;
+}
+.rich-image-bar > img {
+  width: 64px;
+  height: 44px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.rich-image-bar label {
+  flex: 1 1 200px;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.rich-image-bar input {
+  font-weight: 400;
+}
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.title-row h1 {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.new-page-form,
+.new-menu-item {
+  display: grid;
+  gap: 12px;
+}
+.choice-row {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.choice-row legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+.choice-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.menu-legend .pill {
+  font-weight: 600;
 }

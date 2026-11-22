@@ -40,6 +40,10 @@ const staticDir = process.env.STATIC_DIR
 const [host, port] = (process.env.CONTENT_ADDR || "127.0.0.1:8090").split(":");
 const SESSION_HOURS = 12;
 const MAX_VERSIONS = 30;
+// Largest content document accepted on save. Long blog posts are text only
+// (images are uploaded separately), so this leaves room for a lot of writing.
+// Keep it under the reverse proxy's request limit (9 MB in Caddy).
+const MAX_CONTENT_BYTES = 8_500_000;
 
 const paths = {
   published: join(dataDir, "published.json"),
@@ -222,9 +226,16 @@ async function readJsonBody(req) {
     throw Object.assign(new Error("Expected JSON."), { status: 415 });
   try {
     return JSON.parse(
-      (await readBody(req, 6_000_000)).toString("utf8") || "{}",
+      (await readBody(req, MAX_CONTENT_BYTES)).toString("utf8") || "{}",
     );
   } catch (error) {
+    if (error.status === 413)
+      throw Object.assign(
+        new Error(
+          "The site is too large to save (over 8 MB of text). Split very long posts, or remove posts you no longer need.",
+        ),
+        { status: 413 },
+      );
     if (error.status) throw error;
     throw Object.assign(new Error("Invalid JSON."), { status: 400 });
   }

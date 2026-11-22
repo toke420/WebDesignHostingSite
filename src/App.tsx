@@ -23,6 +23,8 @@ import {
 import {
   serviceOrder,
   formatPrice,
+  menuLinks,
+  externalLinkProps,
   type Project,
   type ServiceId,
 } from "./content";
@@ -184,21 +186,24 @@ export default function App() {
             className={mobileMenu ? "main-nav is-open" : "main-nav"}
             aria-label="Main navigation"
           >
-            {content.menus.header.map((item, i) => (
-              <a
-                key={i}
-                href={item.href}
-                onClick={() => setMobileMenu(false)}
-                aria-current={
-                  item.href === path ||
-                  (item.href !== "/" && path.startsWith(item.href + "/"))
-                    ? "page"
-                    : undefined
-                }
-              >
-                {item.label}
-              </a>
-            ))}
+            {menuLinks(content.menus.header, content, editing).map(
+              (item, i) => (
+                <a
+                  key={i}
+                  href={item.href}
+                  {...externalLinkProps(item.href)}
+                  onClick={() => setMobileMenu(false)}
+                  aria-current={
+                    item.href === path ||
+                    (item.href !== "/" && path.startsWith(item.href + "/"))
+                      ? "page"
+                      : undefined
+                  }
+                >
+                  {item.label}
+                </a>
+              ),
+            )}
           </nav>
           <button
             className="button button-yellow nav-cta"
@@ -648,11 +653,13 @@ export default function App() {
             )}
           </div>
           <div className="footer-links">
-            {content.menus.footer.map((item, i) => (
-              <a key={i} href={item.href}>
-                {item.label}
-              </a>
-            ))}
+            {menuLinks(content.menus.footer, content, editing).map(
+              (item, i) => (
+                <a key={i} href={item.href} {...externalLinkProps(item.href)}>
+                  {item.label}
+                </a>
+              ),
+            )}
             <button onClick={() => consult()}>
               Free consultation <ArrowUpRightIcon size={16} />
             </button>

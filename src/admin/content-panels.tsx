@@ -20,6 +20,9 @@ import {
   StarIcon,
   TextAaIcon,
   TextHIcon,
+  TrashIcon,
+  GlobeIcon,
+  LinkSimpleIcon,
   type IconProps,
 } from "@phosphor-icons/react";
 import {
@@ -41,7 +44,7 @@ import {
   Toggle,
   move,
 } from "./fields";
-import { CopyLinkButton, LinkField } from "./links";
+import { CopyLinkButton, LinkField, linkTargets } from "./links";
 import type { Selection } from "./panels";
 
 type Props = {
@@ -298,28 +301,51 @@ function PageList({
   onOpen,
 }: Props & { onOpen: (id: string) => void }) {
   const [choosing, setChoosing] = useState(false);
+  // After a template is picked: name the page and decide on the top menu.
+  const [naming, setNaming] = useState<{
+    template: (typeof templates)[number];
+    title: string;
+    inMenu: boolean;
+    menuLabel: string;
+    labelEdited: boolean;
+  } | null>(null);
   const pages = content.pages;
-  const create = (template: (typeof templates)[number]) => {
-    const n = pages.length + 1;
-    let slug =
-      template.id === "blank"
-        ? `new-page-${n}`
-        : template.id === "service"
-          ? "our-service"
-          : template.id === "about"
-            ? "about"
-            : "contact";
-    while (slugProblem(slug, content)) slug = `${slug}-${n}`;
+  const menuFull = content.menus.header.length >= 12;
+  const pick = (template: (typeof templates)[number]) => {
+    const title = template.id === "blank" ? "New page" : template.name;
+    setNaming({
+      template,
+      title,
+      inMenu: !menuFull,
+      menuLabel: title,
+      labelEdited: false,
+    });
+    setChoosing(false);
+  };
+  const create = () => {
+    if (!naming) return;
+    const { template, inMenu } = naming;
+    const title = naming.title.trim() || "New page";
+    let base = slugify(title) || `new-page-${pages.length + 1}`;
+    if (RESERVED.includes(base)) base = `${base}-page`;
+    let slug = base;
+    for (let k = 2; slugProblem(slug, content); k++) slug = `${base}-${k}`;
     const page: Page = {
       id: uid("p"),
       slug,
-      title: template.id === "blank" ? "New page" : template.name,
+      title,
       description: "",
       visible: false,
       blocks: template.blocks(),
     };
     update("pages", [...pages, page]);
-    setChoosing(false);
+    const label = naming.menuLabel.trim().slice(0, 40);
+    if (inMenu && label && !menuFull)
+      update("menus.header", [
+        ...content.menus.header,
+        { label, href: `/${slug}` },
+      ]);
+    setNaming(null);
     onOpen(page.id);
   };
   return (
@@ -360,12 +386,19 @@ function PageList({
             length={pages.length}
             name={p.title}
             onMove={(a, b) => update("pages", move(pages, a, b))}
-            onRemove={() =>
+            onRemove={() => {
               update(
                 "pages",
                 pages.filter((x) => x.id !== p.id),
-              )
-            }
+              );
+              // Drop menu links to the deleted page so visitors don't hit "not found".
+              for (const key of ["header", "footer"] as const)
+                if (content.menus[key].some((m) => m.href === `/${p.slug}`))
+                  update(
+                    `menus.${key}`,
+                    content.menus[key].filter((m) => m.href !== `/${p.slug}`),
+                  );
+            }}
             onDuplicate={() => {
               let slug = `${p.slug}-copy`;
               while (slugProblem(slug, content)) slug += "-2";
@@ -393,7 +426,7 @@ function PageList({
           <h2>Start from…</h2>
           <div className="template-grid">
             {templates.map((t) => (
-              <button type="button" key={t.id} onClick={() => create(t)}>
+              <button type="button" key={t.id} onClick={() => pick(t)}>
                 <strong>{t.name}</strong>
                 <span>{t.description}</span>
               </button>
@@ -407,6 +440,71 @@ function PageList({
             Cancel
           </button>
         </div>
+      ) : naming ? (
+        <form
+          className="card new-page-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            create();
+          }}
+        >
+          <h2>New page: {naming.template.name}</h2>
+          <TextInput
+            label="Page title"
+            value={naming.title}
+            max={120}
+            onChange={(v) =>
+              setNaming({
+                ...naming,
+                title: v,
+                // Keep the menu name in step until it's changed by hand.
+                menuLabel: naming.labelEdited
+                  ? naming.menuLabel
+                  : v.slice(0, 40),
+              })
+            }
+          />
+          <Toggle
+            label="Add this page to the top menu?"
+            hint={
+              menuFull
+                ? "The top menu is full (12 links). Remove one under Menus first."
+                : "Visitors see the menu link once the page is shown on the site and published."
+            }
+            checked={naming.inMenu && !menuFull}
+            onChange={(v) => setNaming({ ...naming, inMenu: v })}
+          />
+          {naming.inMenu && !menuFull && (
+            <TextInput
+              label="What should the menu item be called?"
+              value={naming.menuLabel}
+              max={40}
+              hint="Short works best, e.g. About, Pricing, Contact."
+              onChange={(v) =>
+                setNaming({ ...naming, menuLabel: v, labelEdited: true })
+              }
+            />
+          )}
+          <div className="row-actions">
+            <button
+              type="submit"
+              className="button-primary"
+              disabled={naming.inMenu && !menuFull && !naming.menuLabel.trim()}
+            >
+              <PlusIcon /> Create page
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => {
+                setNaming(null);
+                setChoosing(true);
+              }}
+            >
+              Back
+            </button>
+          </div>
+        </form>
       ) : (
         <button
           type="button"
@@ -436,6 +534,19 @@ function PageEditor({
   const problem = slugProblem(slugDraft, content, page.id);
   const inMenu = content.menus.header.some((m) => m.href === `/${page.slug}`);
   const setBlocks = (blocks: PageBlock[]) => update(`${base}.blocks`, blocks);
+  // A new address also moves the menu links that point at this page.
+  const setSlug = (slug: string) => {
+    const from = `/${page.slug}`;
+    update(`${base}.slug`, slug);
+    for (const key of ["header", "footer"] as const)
+      if (content.menus[key].some((m) => m.href === from))
+        update(
+          `menus.${key}`,
+          content.menus[key].map((m) =>
+            m.href === from ? { ...m, href: `/${slug}` } : m,
+          ),
+        );
+  };
 
   useEffect(() => {
     if (selection.block === undefined) return;
@@ -497,8 +608,7 @@ function PageEditor({
                   .toLowerCase()
                   .replace(/[^a-z0-9-]/g, "-");
                 setSlugDraft(v);
-                if (!slugProblem(v, content, page.id))
-                  update(`${base}.slug`, v);
+                if (!slugProblem(v, content, page.id)) setSlug(v);
               }}
             />
             <button
@@ -507,8 +617,7 @@ function PageEditor({
               onClick={() => {
                 const v = slugify(page.title);
                 setSlugDraft(v);
-                if (!slugProblem(v, content, page.id))
-                  update(`${base}.slug`, v);
+                if (!slugProblem(v, content, page.id)) setSlug(v);
               }}
             >
               Use title
@@ -540,12 +649,25 @@ function PageEditor({
             <button
               type="button"
               className="button-secondary"
-              onClick={() =>
-                update("menus.header", [
-                  ...content.menus.header,
-                  { label: page.title, href: `/${page.slug}` },
-                ])
+              disabled={content.menus.header.length >= 12}
+              title={
+                content.menus.header.length >= 12
+                  ? "The top menu is full (12 links)"
+                  : undefined
               }
+              onClick={() => {
+                const label = prompt(
+                  "What should the menu item be called?",
+                  page.title.slice(0, 40),
+                )
+                  ?.trim()
+                  .slice(0, 40);
+                if (label)
+                  update("menus.header", [
+                    ...content.menus.header,
+                    { label, href: `/${page.slug}` },
+                  ]);
+              }}
             >
               <ListIcon /> Add to top menu
             </button>
@@ -1064,8 +1186,33 @@ function BlockFields({
 
 // ---------------------------------------------------------------- Blog
 
+/** Asks, then removes a post (and any menu links pointing at it). */
+function makeDeletePost({ content, update, select }: Props) {
+  return (post: Post) => {
+    if (
+      !confirm(
+        `Delete “${post.title}”? It disappears from the site when you publish. You can undo this with the Undo button.`,
+      )
+    )
+      return;
+    const href = `/blog/${post.slug}`;
+    update(
+      "posts",
+      content.posts.filter((p) => p.id !== post.id),
+    );
+    for (const key of ["header", "footer"] as const)
+      if (content.menus[key].some((m) => m.href === href))
+        update(
+          `menus.${key}`,
+          content.menus[key].filter((m) => m.href !== href),
+        );
+    select({ panel: "blog" });
+  };
+}
+
 export function BlogPanel(props: Props) {
   const { content, selection, select } = props;
+  const deletePost = makeDeletePost(props);
   const post = content.posts.find((p) => p.id === selection.postId);
   if (post)
     return (
@@ -1129,38 +1276,46 @@ export function BlogPanel(props: Props) {
         <PlusIcon /> Write a new post
       </button>
       {content.posts.map((p) => (
-        <button
-          type="button"
-          key={p.id}
-          className="card page-row post-row"
-          onClick={() => select({ panel: "blog", postId: p.id })}
-        >
-          {p.cover ? <img src={p.cover} alt="" /> : <ArticleIcon size={28} />}
-          <span>
-            <strong>{p.title}</strong>
-            <small>
-              {p.date} · {p.tags.join(", ") || "No topics"}
-            </small>
-          </span>
-          {p.featured && (
-            <StarIcon weight="fill" className="star" aria-label="Featured" />
-          )}
-          <span className={`pill ${p.visible ? "pill-green" : ""}`}>
-            {p.visible ? "Live" : "Hidden draft"}
-          </span>
-        </button>
+        <div className="card page-row post-row" key={p.id}>
+          <button
+            type="button"
+            className="page-open"
+            onClick={() => select({ panel: "blog", postId: p.id })}
+          >
+            {p.cover ? <img src={p.cover} alt="" /> : <ArticleIcon size={28} />}
+            <span>
+              <strong>{p.title}</strong>
+              <small>
+                {p.date} · {p.tags.join(", ") || "No topics"}
+              </small>
+            </span>
+            {p.featured && (
+              <StarIcon weight="fill" className="star" aria-label="Featured" />
+            )}
+            <span className={`pill ${p.visible ? "pill-green" : ""}`}>
+              {p.visible ? "Live" : "Hidden draft"}
+            </span>
+          </button>
+          <div className="item-actions">
+            <button
+              type="button"
+              className="danger"
+              title="Delete post"
+              aria-label={`Delete ${p.title}`}
+              onClick={() => deletePost(p)}
+            >
+              <TrashIcon />
+            </button>
+          </div>
+        </div>
       ))}
     </div>
   );
 }
 
-function PostEditor({
-  content,
-  update,
-  select,
-  post,
-  index,
-}: Props & { post: Post; index: number }) {
+function PostEditor(props: Props & { post: Post; index: number }) {
+  const { content, update, select, post, index } = props;
+  const deletePost = makeDeletePost(props);
   const base = `posts.${index}`;
   const [slugDraft, setSlugDraft] = useState(post.slug);
   useEffect(() => setSlugDraft(post.slug), [post.id, post.slug]);
@@ -1178,7 +1333,16 @@ function PostEditor({
       >
         <ArrowLeftIcon /> All posts
       </button>
-      <h1>{post.title || "Untitled post"}</h1>
+      <div className="title-row">
+        <h1>{post.title || "Untitled post"}</h1>
+        <button
+          type="button"
+          className="button-danger"
+          onClick={() => deletePost(post)}
+        >
+          <TrashIcon /> Delete post
+        </button>
+      </div>
       <div className="card">
         <Toggle
           label={post.visible ? "Live on the blog" : "Hidden draft"}
@@ -1195,19 +1359,38 @@ function PostEditor({
           multiline
           value={post.title}
           max={160}
-          onChange={(v) => update(`${base}.title`, v)}
+          onChange={(v) => {
+            update(`${base}.title`, v);
+            // While a post is a hidden draft, its address follows the title
+            // (unless it was set by hand). Live posts keep their address.
+            if (
+              !post.visible &&
+              (/^new-post-\d+$/.test(post.slug) ||
+                post.slug === slugify(post.title))
+            ) {
+              const base2 = slugify(v) || post.slug;
+              let next = base2;
+              for (
+                let k = 2;
+                content.posts.some((p) => p.slug === next && p.id !== post.id);
+                k++
+              )
+                next = `${base2}-${k}`;
+              update(`${base}.slug`, next);
+            }
+          }}
         />
         <TextInput
           label="Summary"
           multiline
           value={post.excerpt}
           max={400}
-          hint="Shown on the blog page, in search results and in the RSS feed."
+          hint="A sentence or two shown on the blog page, in search results and in the RSS feed. Write the post itself in the box below, which has no length limit."
           onChange={(v) => update(`${base}.excerpt`, v)}
         />
         <RichText
           full
-          label="Post"
+          label="Post (no length limit)"
           value={post.body}
           onChange={(v) => update(`${base}.body`, v)}
         />
@@ -1318,21 +1501,9 @@ function PostEditor({
           <button
             type="button"
             className="button-danger"
-            onClick={() => {
-              if (
-                !confirm(
-                  `Delete “${post.title}”? You can undo this with the Undo button.`,
-                )
-              )
-                return;
-              update(
-                "posts",
-                content.posts.filter((p) => p.id !== post.id),
-              );
-              select({ panel: "blog" });
-            }}
+            onClick={() => deletePost(post)}
           >
-            Delete post
+            <TrashIcon /> Delete post
           </button>
         </div>
       </div>
@@ -1342,7 +1513,125 @@ function PostEditor({
 
 // ---------------------------------------------------------------- Menus
 
+const isExternal = (href: string) => /^https?:\/\//i.test(href);
+
+/** "Add a menu item": a name, then a page on this site or another website. */
+function NewMenuItem({
+  content,
+  menuName,
+  onAdd,
+  onCancel,
+}: {
+  content: SiteContent;
+  menuName: string;
+  onAdd: (item: MenuItem) => void;
+  onCancel: () => void;
+}) {
+  const [label, setLabel] = useState("");
+  const [kind, setKind] = useState<"site" | "web">("site");
+  const [href, setHref] = useState("");
+  const [web, setWeb] = useState("https://");
+  // Pages, posts and sections; packages and questions stay in the full picker.
+  const targets = linkTargets(content).filter((t) =>
+    ["Pages", "Blog", "Home page sections", "Spots on your pages"].includes(
+      t.group,
+    ),
+  );
+  const groups = [...new Set(targets.map((t) => t.group))];
+  const url = web.trim();
+  const webOk = /^https?:\/\/[^\s/.]+\.[^\s]+$/i.test(url);
+  const dest = kind === "site" ? href : webOk ? url : "";
+  const ready = !!label.trim() && !!dest;
+  return (
+    <form
+      className="sub-card new-menu-item"
+      aria-label={`New ${menuName} item`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) onAdd({ label: label.trim().slice(0, 40), href: dest });
+      }}
+    >
+      <TextInput
+        label="What should the menu item be called?"
+        value={label}
+        max={40}
+        placeholder="e.g. Pricing, Incindra, Our shop"
+        onChange={setLabel}
+      />
+      <fieldset className="choice-row">
+        <legend className="field-label">Where does it go?</legend>
+        <label>
+          <input
+            type="radio"
+            name="menu-kind"
+            checked={kind === "site"}
+            onChange={() => setKind("site")}
+          />
+          <LinkSimpleIcon /> A page on this site
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="menu-kind"
+            checked={kind === "web"}
+            onChange={() => setKind("web")}
+          />
+          <GlobeIcon /> Another website
+        </label>
+      </fieldset>
+      {kind === "site" ? (
+        <Field
+          label="Page"
+          hint="To link to a package or question instead, add the item and then use Change."
+        >
+          <select value={href} onChange={(e) => setHref(e.target.value)}>
+            <option value="">Choose a page…</option>
+            {groups.map((g) => (
+              <optgroup label={g} key={g}>
+                {targets
+                  .filter((t) => t.group === g)
+                  .map((t) => (
+                    <option key={t.href} value={t.href}>
+                      {t.label}
+                      {t.detail?.includes("hidden") ? " (hidden)" : ""}
+                    </option>
+                  ))}
+              </optgroup>
+            ))}
+          </select>
+        </Field>
+      ) : (
+        <Field
+          label="Web address"
+          hint="Opens in a new tab, e.g. https://www.example.com"
+        >
+          <input
+            type="url"
+            value={web}
+            aria-invalid={url !== "https://" && !webOk}
+            onChange={(e) => setWeb(e.target.value)}
+            onBlur={() => {
+              // Accept "www.example.com" and add the https:// for them.
+              if (url && !/^https?:\/\//i.test(url))
+                setWeb(`https://${url.replace(/^\/+/, "")}`);
+            }}
+          />
+        </Field>
+      )}
+      <div className="row-actions">
+        <button type="submit" className="button-primary" disabled={!ready}>
+          <PlusIcon /> Add to {menuName.toLowerCase()}
+        </button>
+        <button type="button" className="button-secondary" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function MenusPanel({ content, update }: Props) {
+  const [adding, setAdding] = useState<"header" | "footer" | null>(null);
   const menus: ["header" | "footer", string, string][] = [
     ["header", "Top menu", "Shown in the header on every page."],
     ["footer", "Footer links", "Shown at the bottom of every page."],
@@ -1352,7 +1641,7 @@ export function MenusPanel({ content, update }: Props) {
       <h1>Menus</h1>
       <p className="panel-intro">
         Choose which links appear at the top and bottom of every page. Link to
-        pages, posts, sections or exact spots.
+        your own pages, posts and sections, or to another website.
       </p>
       {menus.map(([key, title, hint]) => {
         const items = content.menus[key];
@@ -1365,6 +1654,9 @@ export function MenusPanel({ content, update }: Props) {
               <fieldset className="sub-card" key={i}>
                 <legend className="menu-legend">
                   <span>{item.label || `Link ${i + 1}`}</span>
+                  <span className="pill">
+                    {isExternal(item.href) ? "Other website" : "This site"}
+                  </span>
                   <ItemActions
                     index={i}
                     length={items.length}
@@ -1386,16 +1678,28 @@ export function MenusPanel({ content, update }: Props) {
                 />
               </fieldset>
             ))}
-            {items.length < 12 && (
+            {adding === key ? (
+              <NewMenuItem
+                content={content}
+                menuName={title}
+                onCancel={() => setAdding(null)}
+                onAdd={(item) => {
+                  set([...items, item]);
+                  setAdding(null);
+                }}
+              />
+            ) : items.length < 12 ? (
               <button
                 type="button"
                 className="add-row"
-                onClick={() =>
-                  set([...items, { label: "New link", href: "/" }])
-                }
+                onClick={() => setAdding(key)}
               >
-                <PlusIcon /> Add a link
+                <PlusIcon /> Add a menu item
               </button>
+            ) : (
+              <p className="field-hint">
+                This menu is full (12 links). Remove one to add another.
+              </p>
             )}
             <button
               type="button"
@@ -1411,8 +1715,8 @@ export function MenusPanel({ content, update }: Props) {
         );
       })}
       <p className="field-hint">
-        Links to hidden pages still show in menus (visitors would see “page not
-        found”). Remove them until the page is ready.
+        Links to hidden pages and posts are left out of the menus on the live
+        site until you show the page and publish.
       </p>
     </div>
   );

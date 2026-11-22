@@ -2175,6 +2175,23 @@ p {
 .prose img {
   border-radius: 6px;
   margin-block: 1.4em;
+  max-width: 100%;
+  height: auto;
+}
+.prose figure {
+  margin-block: 1.4em;
+}
+.prose figure img {
+  margin-block: 0;
+}
+.prose figcaption {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--muted, #a8a8a0);
+  text-align: center;
+}
+.prose a {
+  overflow-wrap: anywhere;
 }
 .prose hr,
 .block-divider hr {

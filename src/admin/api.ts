@@ -55,7 +55,7 @@ export const api = {
       body: json({}),
     }),
   uploads: () => call<{ files: { url: string }[] }>("uploads"),
-  upload: (file: File) =>
+  upload: (file: Blob) =>
     call<{ url: string }>("upload", {
       method: "POST",
       body: file,

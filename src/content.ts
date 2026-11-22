@@ -242,3 +242,27 @@ export const serviceOrder: ServiceId[] = [
   "support",
   "telephony",
 ];
+
+/** Menu links visitors should see: links to hidden pages and posts are left
+ * out until those go live (the admin preview still shows them). */
+export function menuLinks(
+  items: MenuItem[],
+  content: SiteContent,
+  editing: boolean,
+) {
+  if (editing) return items;
+  return items.filter((item) => {
+    const path = item.href.split(/[?#]/)[0];
+    const page = content.pages.find((p) => path === `/${p.slug}`);
+    if (page && !page.visible) return false;
+    const post = content.posts.find((p) => path === `/blog/${p.slug}`);
+    return !(post && !post.visible);
+  });
+}
+
+/** Menu links to other websites open in a new tab. */
+export const externalLinkProps = (href: string) =>
+  /^https?:\/\//i.test(href) &&
+  (typeof location === "undefined" || !href.startsWith(location.origin))
+    ? { target: "_blank", rel: "noopener noreferrer" }
+    : {};
