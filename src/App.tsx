@@ -204,6 +204,17 @@ export default function App() {
                 </a>
               ),
             )}
+            {mobileMenu && (
+              // Last item of the phone menu, so it always sits below the links.
+              <div className="mobile-consult">
+                <button
+                  className="button button-yellow"
+                  onClick={() => consult()}
+                >
+                  Free consultation <ArrowUpRightIcon />
+                </button>
+              </div>
+            )}
           </nav>
           <button
             className="button button-yellow nav-cta"
@@ -221,13 +232,6 @@ export default function App() {
             {mobileMenu ? <XIcon size={25} /> : <ListIcon size={25} />}
           </button>
         </div>
-        {mobileMenu && (
-          <div className="mobile-consult" id="mobile-links">
-            <button className="button button-yellow" onClick={() => consult()}>
-              Free consultation <ArrowUpRightIcon />
-            </button>
-          </div>
-        )}
       </header>
 
       <main id="main">

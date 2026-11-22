@@ -621,6 +621,11 @@ p {
 .projects-section .text-link {
   margin-bottom: 5px;
 }
+.section-intro a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
 .section-intro {
   font-size: 13px;
   color: var(--muted);
@@ -1459,7 +1464,9 @@ p {
     left: 0;
     right: 0;
     background: #1a1c16;
-    padding: 15px 25px 80px;
+    padding: 15px 25px 28px;
+    max-height: calc(100dvh - 71px);
+    overflow-y: auto;
     border-bottom: 1px solid var(--line);
     flex-direction: column;
     align-items: flex-start;
@@ -1478,9 +1485,7 @@ p {
   }
   .mobile-consult {
     display: block;
-    position: absolute;
-    top: 300px;
-    left: 25px;
+    margin-top: 18px;
   }
   .mobile-consult .button {
     font-size: 12px;

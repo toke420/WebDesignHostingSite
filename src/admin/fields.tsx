@@ -457,7 +457,12 @@ export function RichText({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const saved = useRef<Range | null>(null);
-  const [linking, setLinking] = useState(false);
+  // The link dialog: `anchor` is set when changing a link that's already there.
+  const [linking, setLinking] = useState<{
+    value: string;
+    anchor: HTMLAnchorElement | null;
+  } | null>(null);
+  const [pickedLink, setPickedLink] = useState<HTMLAnchorElement | null>(null);
   const [uploading, setUploading] = useState("");
   const [uploadError, setUploadError] = useState("");
   const [library, setLibrary] = useState<string[] | null>(null);
@@ -468,6 +473,7 @@ export function RichText({
     if (document.activeElement !== el && el.innerHTML !== value) {
       el.innerHTML = value;
       setPicked(null);
+      setPickedLink(null);
     }
   }, [value]);
   const emit = () => onChange(ref.current!.innerHTML);
@@ -490,6 +496,25 @@ export function RichText({
     ref.current?.focus();
     document.execCommand(command, false, arg);
     emit();
+  };
+  const openLink = () => {
+    remember();
+    const sel = window.getSelection();
+    const node = sel?.anchorNode;
+    const el = node
+      ? node.nodeType === 1
+        ? (node as Element)
+        : node.parentElement
+      : null;
+    const anchor = el && ref.current?.contains(el) ? el.closest("a") : null;
+    if (anchor)
+      return setLinking({ value: anchor.getAttribute("href") || "", anchor });
+    // Selected text that is a web address: start with that address.
+    const text = sel?.toString().trim() || "";
+    setLinking({
+      value: /^(?:https?:\/\/|www\.)\S+$/i.test(text) ? hrefFor(text) : "",
+      anchor: null,
+    });
   };
   const remember = () => {
     const sel = window.getSelection();
@@ -637,14 +662,6 @@ export function RichText({
     ["Bold", <TextBIcon key="b" />, () => exec("bold")],
     ["Italic", <TextItalicIcon key="i" />, () => exec("italic")],
     ["Underline", <TextUnderlineIcon key="u" />, () => exec("underline")],
-    [
-      "Add link",
-      <LinkIcon key="l" />,
-      () => {
-        remember();
-        setLinking(true);
-      },
-    ],
     ["Remove link", <LinkBreakIcon key="ul2" />, () => exec("unlink")],
     [
       "Bulleted list",
@@ -673,6 +690,8 @@ export function RichText({
     ["Clear formatting", <EraserIcon key="c" />, () => exec("removeFormat")],
   ];
   const pickedAlive = picked && ref.current?.contains(picked) ? picked : null;
+  const pickedLinkAlive =
+    pickedLink && ref.current?.contains(pickedLink) ? pickedLink : null;
   return (
     <div className="field">
       <span className="field-label">{label}</span>
@@ -694,6 +713,16 @@ export function RichText({
               {icon}
             </button>
           ))}
+          <button
+            type="button"
+            className="rich-labelled"
+            title="Link the selected words (Ctrl+K)"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={openLink}
+          >
+            <LinkIcon />
+            <span>Link</span>
+          </button>
           {full && (
             <>
               <label
@@ -773,7 +802,15 @@ export function RichText({
           onKeyUp={remember}
           onMouseUp={remember}
           onKeyDown={(e) => {
-            if (e.key === " " && !e.ctrlKey && !e.metaKey && linkTypedUrl()) {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+              e.preventDefault();
+              openLink();
+            } else if (
+              e.key === " " &&
+              !e.ctrlKey &&
+              !e.metaKey &&
+              linkTypedUrl()
+            ) {
               e.preventDefault();
               document.execCommand("insertText", false, " ");
               emit();
@@ -784,6 +821,8 @@ export function RichText({
             setPicked(
               full && t.tagName === "IMG" ? (t as HTMLImageElement) : null,
             );
+            const a = t.closest("a");
+            setPickedLink(a && ref.current?.contains(a) ? a : null);
           }}
           onPaste={(e) => {
             const files = [...e.clipboardData.files];
@@ -837,6 +876,55 @@ export function RichText({
             void insertImages(files);
           }}
         />
+        {pickedLinkAlive && (
+          <div
+            className="rich-image-bar rich-link-bar"
+            role="group"
+            aria-label="Selected link"
+          >
+            <LinkIcon />
+            <a
+              className="rich-link-href"
+              href={pickedLinkAlive.getAttribute("href") || ""}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open this link in a new tab"
+            >
+              {pickedLinkAlive.getAttribute("href")}
+            </a>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() =>
+                setLinking({
+                  value: pickedLinkAlive.getAttribute("href") || "",
+                  anchor: pickedLinkAlive,
+                })
+              }
+            >
+              Change link
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => {
+                pickedLinkAlive.replaceWith(...pickedLinkAlive.childNodes);
+                setPickedLink(null);
+                emit();
+              }}
+            >
+              <LinkBreakIcon /> Remove link
+            </button>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Done with this link"
+              onClick={() => setPickedLink(null)}
+            >
+              <XIcon />
+            </button>
+          </div>
+        )}
         {pickedAlive && (
           <div
             className="rich-image-bar"
@@ -908,19 +996,29 @@ export function RichText({
         </p>
       )}
       <span className="field-hint">
-        Select text, then press the link button to link it to any page, section,
-        package, question or post. Web addresses you type or paste (like
+        To make a link, select the words (or a web address), press Link and
+        choose a page on this site or type another website&apos;s address. Click
+        a link to change or remove it. Web addresses you type or paste (like
         https://www.example.com or www.example.com) become links automatically.
         {full &&
           " Add images with the toolbar, by pasting a screenshot, or by dragging image files in. Click an image to describe it, caption it or remove it."}
       </span>
       {linking && (
         <LinkPicker
-          value=""
-          title="Link the selected text"
-          onClose={() => setLinking(false)}
+          value={linking.value}
+          title={
+            linking.anchor ? "Change this link" : "Link the selected words"
+          }
+          onClose={() => setLinking(null)}
           onPick={(href) => {
-            setLinking(false);
+            const anchor = linking.anchor;
+            setLinking(null);
+            if (anchor && ref.current?.contains(anchor)) {
+              anchor.setAttribute("href", href);
+              setPickedLink(anchor);
+              emit();
+              return;
+            }
             restore();
             const sel = window.getSelection();
             if (sel && sel.isCollapsed) {

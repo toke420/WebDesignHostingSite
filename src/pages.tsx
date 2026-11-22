@@ -354,7 +354,13 @@ function BlogIndex({ tag }: { tag: string }) {
             <span className="eyebrow-line" /> BLOG
           </p>
           <T as="h1" path="blog.title" />
-          <T as="p" className="section-intro" path="blog.intro" multiline />
+          <T
+            as="p"
+            className="section-intro"
+            path="blog.intro"
+            multiline
+            links
+          />
         </div>
         <a
           className="text-link"

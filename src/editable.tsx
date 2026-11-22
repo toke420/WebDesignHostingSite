@@ -26,7 +26,34 @@ type Props = {
   number?: boolean;
   multiline?: boolean;
   label?: string;
+  /** Plain text whose web addresses become clickable links on the site. */
+  links?: boolean;
 };
+
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
+
+/** Splits plain text into text and <a> elements for each web address. */
+function withLinks(text: string) {
+  const parts: React.ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(URL_RE)) {
+    // Leave trailing punctuation (end of sentence) outside the link.
+    const url = m[0].replace(/[.,;:!?)\]'"]+$/, "");
+    const start = m.index!;
+    parts.push(text.slice(last, start));
+    const href = /^www\./i.test(url) ? `https://${url}` : url;
+    parts.push(
+      createElement(
+        "a",
+        { key: start, href, target: "_blank", rel: "noopener noreferrer" },
+        url,
+      ),
+    );
+    last = start + url.length;
+  }
+  parts.push(text.slice(last));
+  return parts;
+}
 
 /**
  * Renders a piece of site text. In the admin visual editor the same element
@@ -40,6 +67,7 @@ export function T({
   number,
   multiline,
   label,
+  links,
 }: Props) {
   const { content, editing, onEdit } = useSite();
   const raw = getPath(content, path);
@@ -61,7 +89,11 @@ export function T({
         className,
         dangerouslySetInnerHTML: { __html: text },
       });
-    return createElement(as, { className }, text);
+    return createElement(
+      as,
+      { className },
+      ...(links ? withLinks(text) : [text]),
+    );
   }
 
   const commit = (el: HTMLElement) => {

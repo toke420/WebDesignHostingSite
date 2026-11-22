@@ -507,7 +507,7 @@ export function normalizeContent(input, defaults) {
       .map((pg, i) => page(pg, i, pageSlugs)),
     blog: {
       title: str(obj(c.blog).title, 80, d.blog?.title || "Blog") || "Blog",
-      intro: str(obj(c.blog).intro, 400, d.blog?.intro || ""),
+      intro: str(obj(c.blog).intro, 1000, d.blog?.intro || ""),
       enabled: bool(obj(c.blog).enabled, d.blog?.enabled ?? true),
     },
     posts: (Array.isArray(c.posts) ? c.posts : d.posts || [])

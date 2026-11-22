@@ -1257,7 +1257,8 @@ export function BlogPanel(props: Props) {
           label="Intro"
           multiline
           value={content.blog.intro}
-          max={400}
+          max={1000}
+          hint="A short welcome at the top of the blog page (web addresses become links). Write full articles as posts below: posts have no length limit and can include images and links."
           onChange={(v) => update("blog.intro", v)}
         />
         <div className="row-actions">

@@ -1526,6 +1526,19 @@ button.page-row:hover,
 .rich-image-bar input {
   font-weight: 400;
 }
+.rich-link-bar {
+  align-items: center;
+}
+.rich-link-bar > svg {
+  flex: none;
+}
+.rich-link-href {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--accent, #2457d6);
+  text-decoration: underline;
+}
 .title-row {
   display: flex;
   flex-wrap: wrap;
