@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { parseTrackingScripts } from "../content/schema.mjs";
 import {
   ArrowUpRightIcon,
   ArrowRightIcon,
@@ -129,8 +130,25 @@ export default function App() {
     document
       .querySelector('meta[name="description"]')
       ?.setAttribute("content", titles[1]);
+    // One canonical URL per page (www, no query/hash) so search engines index each page.
+    let canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement("link");
+      canonical.rel = "canonical";
+      document.head.appendChild(canonical);
+    }
+    canonical.href = `https://www.webtechpros.net${path === "/" ? "/" : path.replace(/\/+$/, "")}`;
+    let robots = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
+    if (route.kind === "notfound") {
+      if (!robots) {
+        robots = document.createElement("meta");
+        robots.name = "robots";
+        document.head.appendChild(robots);
+      }
+      robots.content = "noindex";
+    } else robots?.remove();
     setMobileMenu(false);
-  }, [route, content.seo, content.blog, brand.name, editing]);
+  }, [route, path, content.seo, content.blog, brand.name, editing]);
 
   useEffect(() => {
     if (!editing) return;
@@ -156,6 +174,38 @@ export default function App() {
     document.querySelectorAll(".reveal").forEach((el) => observer.observe(el));
     return () => observer.disconnect();
   }, [route.kind, path]);
+
+  // Same file name and query (e.g. Rybbit's script.js?siteId=…) means the same
+  // tracker, whether it's loaded from the analytics host or the /_r/ relay.
+  const scriptKey = (src: string) => {
+    try {
+      const u = new URL(src, window.location.href);
+      return u.pathname.split("/").pop() + u.search;
+    } catch {
+      return src;
+    }
+  };
+  // Analytics/tracking scripts set in /admin → Site settings. Never loaded in
+  // the editor preview, and a tracker already on the page (e.g. in index.html) is never added twice.
+  const trackingSnippet = settings.analytics?.enabled
+    ? settings.analytics.snippet
+    : "";
+  useEffect(() => {
+    if (editing || !trackingSnippet) return;
+    for (const attrs of parseTrackingScripts(trackingSnippet)) {
+      if (
+        Array.from(document.scripts).some(
+          (s) => s.src && scriptKey(s.src) === scriptKey(attrs.src),
+        )
+      )
+        continue;
+      const el = document.createElement("script");
+      for (const [name, value] of Object.entries(attrs))
+        el.setAttribute(name, value);
+      el.setAttribute("data-wtp-tracking", attrs.src);
+      document.head.appendChild(el);
+    }
+  }, [editing, trackingSnippet]);
 
   const announcement = settings.announcement;
   const ProjectTag = editing ? "div" : "button";
